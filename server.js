@@ -6,7 +6,6 @@ const { WebSocketServer } = require('ws');
 const pty = require('node-pty');
 const { exec } = require('child_process');
 const path = require('path');
-const url = require('url');
 
 const PORT = process.env.PORT || 3456;
 
@@ -65,7 +64,7 @@ app.post('/api/sessions', async (req, res) => {
 // DELETE /api/sessions/:id
 app.delete('/api/sessions/:id', async (req, res) => {
   const { id } = req.params;
-  if (!id.startsWith('claude-')) {
+  if (!/^claude-\d+$/.test(id)) {
     return res.status(400).json({ error: 'Invalid session name' });
   }
   try {
@@ -88,7 +87,7 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 
 server.on('upgrade', (request, socket, head) => {
-  const parsed = url.parse(request.url, true);
+  const parsed = new URL(request.url, 'http://localhost');
   if (parsed.pathname === '/ws') {
     wss.handleUpgrade(request, socket, head, (ws) => {
       wss.emit('connection', ws, request);
@@ -99,8 +98,8 @@ server.on('upgrade', (request, socket, head) => {
 });
 
 wss.on('connection', (ws, request) => {
-  const parsed = url.parse(request.url, true);
-  const sessionId = parsed.query.session;
+  const parsed = new URL(request.url, 'http://localhost');
+  const sessionId = parsed.searchParams.get('session');
 
   if (!sessionId || !sessionId.startsWith('claude-')) {
     ws.send('Error: invalid session id\r\n');
@@ -142,8 +141,12 @@ wss.on('connection', (ws, request) => {
     const msg = data.toString();
     try {
       const obj = JSON.parse(msg);
-      if (obj.type === 'resize' && obj.cols && obj.rows) {
-        ptyProcess.resize(parseInt(obj.cols, 10), parseInt(obj.rows, 10));
+      if (obj.type === 'resize') {
+        const cols = parseInt(obj.cols, 10);
+        const rows = parseInt(obj.rows, 10);
+        if (cols >= 1 && cols <= 1000 && rows >= 1 && rows <= 500) {
+          ptyProcess.resize(cols, rows);
+        }
       }
     } catch (_) {
       // Not JSON — treat as terminal input
