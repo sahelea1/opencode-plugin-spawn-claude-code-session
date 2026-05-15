@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Claude Code Sessions</title>
+
+  <!-- xterm.js 5.x -->
+  <link rel="stylesheet" href="https://unpkg.com/xterm@5.3.0/css/xterm.css" />
+  <script src="https://unpkg.com/xterm@5.3.0/lib/xterm.js"></script>
+  <script src="https://unpkg.com/@xterm/addon-fit@0.10.0/lib/addon-fit.js"></script>
+  <script src="https://unpkg.com/@xterm/addon-web-links@0.11.0/lib/addon-web-links.js"></script>
+
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      display: flex;
+      height: 100vh;
+      overflow: hidden;
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0d0d0d;
+      color: #e0e0e0;
+    }
+
+    /* ── Sidebar ── */
+    #sidebar {
+      width: 250px;
+      min-width: 250px;
+      background: #1a1a2e;
+      display: flex;
+      flex-direction: column;
+      border-right: 1px solid #2a2a4a;
+      overflow: hidden;
+    }
+
+    #sidebar-header {
+      padding: 16px 14px 10px;
+      border-bottom: 1px solid #2a2a4a;
+    }
+
+    #sidebar-header h1 {
+      font-size: 13px;
+      font-weight: 600;
+      color: #a0a0c0;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+    }
+
+    #new-session-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin: 12px 10px 0;
+      padding: 9px 14px;
+      background: #4ade80;
+      color: #0d0d0d;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s;
+    }
+    #new-session-btn:hover { background: #22c55e; }
+    #new-session-btn .icon { font-size: 16px; line-height: 1; }
+
+    #session-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 8px 0;
+    }
+
+    .session-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      cursor: pointer;
+      border-left: 3px solid transparent;
+      transition: background 0.1s, border-color 0.1s;
+    }
+    .session-item:hover { background: #252540; }
+    .session-item.active {
+      background: #202038;
+      border-left-color: #4ade80;
+    }
+
+    .session-info { flex: 1; overflow: hidden; }
+    .session-name {
+      font-size: 12px;
+      font-weight: 500;
+      color: #d0d0f0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .session-time {
+      font-size: 11px;
+      color: #666688;
+      margin-top: 2px;
+    }
+
+    .kill-btn {
+      background: none;
+      border: 1px solid #3a3a5a;
+      color: #888;
+      border-radius: 4px;
+      width: 22px;
+      height: 22px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      font-size: 12px;
+      margin-left: 6px;
+      flex-shrink: 0;
+      transition: background 0.1s, color 0.1s;
+    }
+    .kill-btn:hover { background: #5a1a1a; border-color: #882222; color: #f87171; }
+
+    /* ── Main ── */
+    #main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      position: relative;
+      background: #0d0d0d;
+      overflow: hidden;
+    }
+
+    #placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100%;
+      color: #444466;
+      gap: 10px;
+    }
+    #placeholder .big { font-size: 48px; }
+    #placeholder p { font-size: 14px; }
+
+    #terminal-container {
+      display: none;
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+    }
+    #terminal-container.visible { display: flex; }
+
+    #terminal-el {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Disconnected overlay */
+    #disconnect-overlay {
+      display: none;
+      position: absolute;
+      inset: 0;
+      background: rgba(13,13,13,0.85);
+      align-items: center;
+      justify-content: center;
+      flex-direction: column;
+      gap: 14px;
+      z-index: 10;
+    }
+    #disconnect-overlay.visible { display: flex; }
+    #disconnect-overlay p { color: #f87171; font-size: 14px; }
+    #reconnect-btn {
+      padding: 8px 20px;
+      background: #4ade80;
+      color: #0d0d0d;
+      border: none;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    #reconnect-btn:hover { background: #22c55e; }
+  </style>
+</head>
+<body>
+
+<!-- Sidebar -->
+<div id="sidebar">
+  <div id="sidebar-header">
+    <h1>Claude Code Sessions</h1>
+  </div>
+  <button id="new-session-btn">
+    <span class="icon">+</span> New Session
+  </button>
+  <div id="session-list"></div>
+</div>
+
+<!-- Main area -->
+<div id="main">
+  <div id="placeholder">
+    <div class="big">&#xf121;</div>
+    <p>Select or create a session</p>
+  </div>
+
+  <div id="terminal-container">
+    <div id="terminal-el"></div>
+    <div id="disconnect-overlay">
+      <p>Disconnected</p>
+      <button id="reconnect-btn">Reconnect</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  // ── State ──
+  let sessions = [];
+  let activeSessionId = null;
+  let term = null;
+  let fitAddon = null;
+  let ws = null;
+  let refreshTimer = null;
+
+  // ── DOM ──
+  const sidebar       = document.getElementById('sidebar');
+  const sessionList   = document.getElementById('session-list');
+  const newBtn        = document.getElementById('new-session-btn');
+  const placeholder   = document.getElementById('placeholder');
+  const termContainer = document.getElementById('terminal-container');
+  const termEl        = document.getElementById('terminal-el');
+  const disconnectOv  = document.getElementById('disconnect-overlay');
+  const reconnectBtn  = document.getElementById('reconnect-btn');
+
+  // ── xterm setup ──
+  function initTerminal() {
+    if (term) { term.dispose(); term = null; }
+
+    term = new Terminal({
+      theme: {
+        background: '#0d0d0d',
+        foreground: '#4ade80',
+        cursor: '#4ade80',
+        cursorAccent: '#0d0d0d',
+      },
+      cursorBlink: true,
+      fontSize: 14,
+      fontFamily: '"Cascadia Code", "JetBrains Mono", "Fira Code", monospace',
+      allowTransparency: false,
+    });
+
+    fitAddon = new FitAddon.FitAddon();
+    const webLinksAddon = new WebLinksAddon.WebLinksAddon();
+
+    term.loadAddon(fitAddon);
+    term.loadAddon(webLinksAddon);
+    term.open(termEl);
+    fitAddon.fit();
+  }
+
+  // ── Resize ──
+  const resizeObserver = new ResizeObserver(() => {
+    if (fitAddon && termContainer.classList.contains('visible')) {
+      fitAddon.fit();
+      sendResize();
+    }
+  });
+  resizeObserver.observe(termContainer);
+
+  function sendResize() {
+    if (ws && ws.readyState === WebSocket.OPEN && term) {
+      ws.send(JSON.stringify({ type: 'resize', cols: term.cols, rows: term.rows }));
+    }
+  }
+
+  // ── API helpers ──
+  async function fetchSessions() {
+    try {
+      const r = await fetch('/api/sessions');
+      sessions = await r.json();
+    } catch (_) {
+      sessions = [];
+    }
+    renderSessionList();
+  }
+
+  async function createSession() {
+    try {
+      const r = await fetch('/api/sessions', { method: 'POST' });
+      const data = await r.json();
+      await fetchSessions();
+      if (data.id) selectSession(data.id);
+    } catch (err) {
+      console.error('Create session failed', err);
+    }
+  }
+
+  async function killSession(id) {
+    try {
+      await fetch(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      if (activeSessionId === id) {
+        disconnectWS();
+        activeSessionId = null;
+        showPlaceholder();
+      }
+      await fetchSessions();
+    } catch (err) {
+      console.error('Kill session failed', err);
+    }
+  }
+
+  // ── Render ──
+  function renderSessionList() {
+    sessionList.innerHTML = '';
+    if (!sessions.length) {
+      const empty = document.createElement('div');
+      empty.style.cssText = 'padding:14px;color:#444466;font-size:12px;text-align:center';
+      empty.textContent = 'No active sessions';
+      sessionList.appendChild(empty);
+      return;
+    }
+    for (const s of sessions) {
+      const item = document.createElement('div');
+      item.className = 'session-item' + (s.id === activeSessionId ? ' active' : '');
+      item.dataset.id = s.id;
+
+      const info = document.createElement('div');
+      info.className = 'session-info';
+
+      const name = document.createElement('div');
+      name.className = 'session-name';
+      name.textContent = s.id;
+
+      const time = document.createElement('div');
+      time.className = 'session-time';
+      time.textContent = s.created ? new Date(s.created * 1000).toLocaleTimeString() : '';
+
+      info.appendChild(name);
+      info.appendChild(time);
+
+      const killBtn = document.createElement('button');
+      killBtn.className = 'kill-btn';
+      killBtn.title = 'Kill session';
+      killBtn.textContent = '✕';
+      killBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        killSession(s.id);
+      });
+
+      item.appendChild(info);
+      item.appendChild(killBtn);
+      item.addEventListener('click', () => selectSession(s.id));
+      sessionList.appendChild(item);
+    }
+  }
+
+  // ── Session selection ──
+  function showPlaceholder() {
+    placeholder.style.display = 'flex';
+    termContainer.classList.remove('visible');
+  }
+
+  function showTerminal() {
+    placeholder.style.display = 'none';
+    termContainer.classList.add('visible');
+    disconnectOv.classList.remove('visible');
+  }
+
+  function selectSession(id) {
+    if (activeSessionId === id && ws && ws.readyState === WebSocket.OPEN) return;
+    disconnectWS();
+    activeSessionId = id;
+    renderSessionList();
+    showTerminal();
+    initTerminal();
+    connectWS(id);
+  }
+
+  // ── WebSocket ──
+  function connectWS(sessionId) {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const wsUrl = `${proto}://${location.host}/ws?session=${encodeURIComponent(sessionId)}`;
+    ws = new WebSocket(wsUrl);
+    ws.binaryType = 'arraybuffer';
+
+    ws.addEventListener('open', () => {
+      disconnectOv.classList.remove('visible');
+      if (fitAddon) {
+        fitAddon.fit();
+        sendResize();
+      }
+    });
+
+    ws.addEventListener('message', (evt) => {
+      if (!term) return;
+      const data = typeof evt.data === 'string'
+        ? evt.data
+        : new TextDecoder().decode(evt.data);
+      term.write(data);
+    });
+
+    ws.addEventListener('close', () => {
+      disconnectOv.classList.add('visible');
+    });
+
+    ws.addEventListener('error', () => {
+      disconnectOv.classList.add('visible');
+    });
+
+    // Terminal input -> WS
+    if (term) {
+      term.onData((data) => {
+        if (ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(data);
+        }
+      });
+
+      term.onResize(() => sendResize());
+    }
+  }
+
+  function disconnectWS() {
+    if (ws) {
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.close();
+      ws = null;
+    }
+  }
+
+  // ── Reconnect ──
+  reconnectBtn.addEventListener('click', () => {
+    if (activeSessionId) {
+      disconnectOv.classList.remove('visible');
+      initTerminal();
+      connectWS(activeSessionId);
+    }
+  });
+
+  // ── New session button ──
+  newBtn.addEventListener('click', createSession);
+
+  // ── Auto-refresh ──
+  function startAutoRefresh() {
+    clearInterval(refreshTimer);
+    refreshTimer = setInterval(fetchSessions, 3000);
+  }
+
+  // ── Init ──
+  fetchSessions();
+  startAutoRefresh();
+})();
+</script>
+</body>
+</html>
